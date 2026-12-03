@@ -1,13 +1,18 @@
 bl_info = {
     "name": "Smart Separator",
     "author": "Ugo Ravard",
-    "version": (0, 6, 1),
+    "version": (0, 7, 0),
     "blender": (4, 0, 0),
     "location": "3D View > Sidebar > Parts",
     "category": "Mesh",
 }
 
+import ast
 import heapq
+import os
+import tempfile
+from pathlib import Path
+from urllib.request import urlopen
 import math
 from itertools import count
 from statistics import median
@@ -680,6 +685,82 @@ class OBJECT_OT_smart_quad_remesh(bpy.types.Operator):
         return {"FINISHED"}
 
 
+UPDATE_URL = "https://raw.githubusercontent.com/moumouchee/SmartSeparator/main/smart_separator.py"
+pending_update = None
+updated_version = None
+
+
+def source_version(source):
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "bl_info" for target in node.targets
+        ):
+            info = ast.literal_eval(node.value)
+            version = info.get("version")
+            if (info.get("name") == bl_info["name"] and isinstance(version, tuple)
+                    and len(version) == 3 and all(type(n) is int and n >= 0 for n in version)):
+                return version
+    raise ValueError("Invalid Smart Separator version metadata")
+
+
+class WM_OT_smart_separator_update(bpy.types.Operator):
+    bl_idname = "wm.smart_separator_update"
+    bl_label = "Smart Separator Update"
+
+    def execute(self, context):
+        global pending_update, updated_version
+        if updated_version is not None:
+            return {"CANCELLED"}
+        try:
+            if pending_update is None:
+                with urlopen(UPDATE_URL, timeout=5) as response:
+                    data = response.read(1024 * 1024 + 1)
+                    if response.geturl() != UPDATE_URL or len(data) > 1024 * 1024:
+                        raise ValueError("Unexpected update response")
+                version = source_version(data)
+                if version <= bl_info["version"]:
+                    self.report({"INFO"}, tr(context, "Smart Separator is up to date.",
+                                           "Smart Separator est à jour."))
+                    return {"FINISHED"}
+                pending_update = (version, data)
+            else:
+                version, data = pending_update
+                destination = Path(__file__).resolve()
+                compile(data, str(destination), "exec")
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        dir=destination.parent, suffix=".tmp", delete=False
+                    ) as stream:
+                        temporary = Path(stream.name)
+                        stream.write(data)
+                    os.replace(temporary, destination)
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+                updated_version = version
+                pending_update = None
+                self.report({"INFO"}, tr(context, "Update installed. Restart Blender.",
+                                       "Mise à jour installée. Redémarrez Blender."))
+        except (OSError, ValueError, SyntaxError) as error:
+            self.report({"ERROR"}, tr(context, "Update failed", "Échec de la mise à jour") + f" — {error}")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+def draw_update(layout, context):
+    box = layout.box()
+    if updated_version is not None:
+        box.label(text=tr(context, "Restart Blender to finish", "Redémarrez Blender"), icon="INFO")
+    elif pending_update is not None:
+        version = ".".join(map(str, pending_update[0]))
+        box.operator("wm.smart_separator_update", icon="IMPORT", text=tr(
+            context, f"Install {version}", f"Installer {version}"))
+    else:
+        box.operator("wm.smart_separator_update", icon="FILE_REFRESH", text=tr(
+            context, "Check for Updates", "Vérifier les mises à jour"))
+
 class VIEW3D_PT_smart_parts(bpy.types.Panel):
     bl_label = "Smart Separator"
     bl_space_type = "VIEW_3D"
@@ -693,6 +774,7 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
         row = layout.row(align=True)
         row.prop_enum(settings, "language", "EN")
         row.prop_enum(settings, "language", "FR")
+        draw_update(layout, context)
         if context.mode == "OBJECT" and context.object and context.object.type == "MESH":
             for key, en, fr in (
                 ("quad_faces", "Target Faces", "Nombre de faces cible"),
@@ -736,7 +818,7 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
 
 
 classes = (PartSettings, MESH_OT_part_preview, MESH_OT_part_apply,
-           MESH_OT_smart_part_step, VIEW3D_OT_smart_part_lasso, VIEW3D_OT_find_smart_parts, OBJECT_OT_smart_quad_remesh, VIEW3D_PT_smart_parts)
+           MESH_OT_smart_part_step, VIEW3D_OT_smart_part_lasso, VIEW3D_OT_find_smart_parts, OBJECT_OT_smart_quad_remesh, WM_OT_smart_separator_update, VIEW3D_PT_smart_parts)
 
 
 def register():
@@ -755,6 +837,7 @@ def unregister():
 
 if __name__ == "__main__":
     register()
+
 
 
 
