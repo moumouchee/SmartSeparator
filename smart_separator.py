@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Smart Separator",
     "author": "Ugo Ravard",
-    "version": (0, 7, 0),
+    "version": (0, 8, 0),
     "blender": (4, 0, 0),
     "location": "3D View > Sidebar > Parts",
     "category": "Mesh",
@@ -20,6 +20,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import bpy
+import bpy.utils.previews
 import bmesh
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -761,6 +762,36 @@ def draw_update(layout, context):
         box.operator("wm.smart_separator_update", icon="FILE_REFRESH", text=tr(
             context, "Check for Updates", "Vérifier les mises à jour"))
 
+language_icons = None
+
+
+def make_language_icons():
+    previews = bpy.utils.previews.new()
+    blue = (0.08, 0.19, 0.43, 1)
+    red = (0.83, 0.12, 0.20, 1)
+    white = (1, 1, 1, 1)
+    clear = (0, 0, 0, 0)
+    for code in ("EN", "FR"):
+        pixels = []
+        for y in range(24):
+            for x in range(24):
+                if not 4 <= y < 20:
+                    color = clear
+                elif code == "FR":
+                    color = (blue, white, red)[x // 8]
+                elif abs(x - 11.5) < 2 or abs(y - 11.5) < 2:
+                    color = red
+                elif abs(x - 11.5) < 3.5 or abs(y - 11.5) < 3.5:
+                    color = white
+                else:
+                    diagonal = min(abs(y - 4 - x * 15 / 23), abs(19 - y - x * 15 / 23))
+                    color = red if diagonal < 0.6 else white if diagonal < 1.8 else blue
+                pixels.extend(color)
+        icon = previews.new(code)
+        icon.icon_size = (24, 24)
+        icon.icon_pixels_float = pixels
+    return previews
+
 class VIEW3D_PT_smart_parts(bpy.types.Panel):
     bl_label = "Smart Separator"
     bl_space_type = "VIEW_3D"
@@ -772,8 +803,14 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
 
         settings = context.scene.smart_part_settings
         row = layout.row(align=True)
-        row.prop_enum(settings, "language", "EN")
-        row.prop_enum(settings, "language", "FR")
+        for code in ("EN", "FR"):
+            button = row.operator("wm.context_set_enum", text=code,
+                                  icon_value=language_icons[code].icon_id,
+                                  depress=settings.language == code)
+            button.data_path = "scene.smart_part_settings.language"
+            button.value = code
+        row.label(text="v" + ".".join(map(str, bl_info["version"])))
+
         draw_update(layout, context)
         if context.mode == "OBJECT" and context.object and context.object.type == "MESH":
             for key, en, fr in (
@@ -789,15 +826,26 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
                                  "Éditez un seul mesh en mode sélection de faces."))
             return
 
+        root = layout
+        layout = root.box()
+        layout.label(text=tr(context, "Selection", "Sélection"), icon="FACESEL")
         label = tr(context, "Find Parts", "Rechercher des pièces") if part_search is None else tr(
             context, "Cancel", "Annuler")
-        layout.operator("view3d.find_smart_parts", text=label)
+        layout.operator("view3d.find_smart_parts", text=label,
+                        icon="VIEWZOOM" if part_search is None else "CANCEL",
+                        depress=part_search is not None)
+        lasso_row = layout.row()
+        lasso_row.scale_y = 1.25
+        lasso_row.operator("view3d.smart_part_lasso", icon="SELECT_LASSO",
+                           text=tr(context, "Smart Lasso", "Lasso intelligent"))
         layout.prop(settings, "panel_lasso", text=tr(context, "Door / Panel Mode", "Mode porte / panneau"))
         if settings.panel_lasso:
             layout.prop(settings, "panel_detail", text=tr(context, "Recess Fill", "Remplissage des creux"))
         else:
             layout.prop(settings, "smooth", text=tr(context, "Lasso Smooth", "Lissage du lasso"))
-        layout.operator("view3d.smart_part_lasso", text=tr(context, "Smart Lasso", "Lasso intelligent"))
+
+        layout = root.box()
+        layout.label(text=tr(context, "Refine", "Affiner"), icon="MODIFIER")
         keys = ("reach", "angle", "curvature", "sharp", "seams", "materials", "non_manifold")
         draw_settings(layout, context, settings, keys)
         preview = layout.operator("mesh.smart_part_preview", text=tr(
@@ -810,9 +858,13 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
         row.operator("mesh.smart_part_step", text=tr(context, "Smart Grow", "Étendre")).shrink = False
         row.operator("mesh.smart_part_step", text=tr(context, "Smart Shrink", "Réduire")).shrink = True
         layout.label(text=tr(context, "F9 refines the last preview.", "F9 affine le dernier aperçu."))
-        layout.separator()
+        layout = root.box()
+        layout.label(text=tr(context, "Separate", "Séparer"), icon="MESH_DATA")
         draw_settings(layout, context, settings, ("name",))
-        layout.operator("mesh.smart_part_apply", text=tr(context, "Apply Separation", "Appliquer la séparation"))
+        apply = layout.row()
+        apply.scale_y = 1.35
+        apply.operator("mesh.smart_part_apply", icon="CHECKMARK", text=tr(
+            context, "Apply Separation", "Appliquer la séparation"))
         layout.operator("mesh.separate", text=tr(
             context, "Separate All Loose Parts", "Séparer tous les îlots")).type = "LOOSE"
 
@@ -822,12 +874,18 @@ classes = (PartSettings, MESH_OT_part_preview, MESH_OT_part_apply,
 
 
 def register():
+    global language_icons
+    language_icons = make_language_icons()
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.smart_part_settings = PointerProperty(type=PartSettings)
 
 
 def unregister():
+    global language_icons
+    if language_icons is not None:
+        bpy.utils.previews.remove(language_icons)
+        language_icons = None
     if part_search is not None:
         part_search.cancel(bpy.context)
     del bpy.types.Scene.smart_part_settings
@@ -837,6 +895,7 @@ def unregister():
 
 if __name__ == "__main__":
     register()
+
 
 
 
