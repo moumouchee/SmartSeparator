@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Smart Separator",
     "author": "Ugo Ravard",
-    "version": (0, 8, 0),
+    "version": (0, 8, 1),
     "blender": (4, 0, 0),
     "location": "3D View > Sidebar > Parts",
     "category": "Mesh",
@@ -836,7 +836,7 @@ class VIEW3D_PT_smart_parts(bpy.types.Panel):
                         depress=part_search is not None)
         lasso_row = layout.row()
         lasso_row.scale_y = 1.25
-        lasso_row.operator("view3d.smart_part_lasso", icon="SELECT_LASSO",
+        lasso_row.operator("view3d.smart_part_lasso", icon="SELECT_SET",
                            text=tr(context, "Smart Lasso", "Lasso intelligent"))
         layout.prop(settings, "panel_lasso", text=tr(context, "Door / Panel Mode", "Mode porte / panneau"))
         if settings.panel_lasso:
@@ -895,6 +895,7 @@ def unregister():
 
 if __name__ == "__main__":
     register()
+
 
 
 
